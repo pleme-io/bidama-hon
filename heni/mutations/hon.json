@@ -1,0 +1,3 @@
+[
+  {"file":"hon.b","find":"def kanji()\n  \"本\"","name":"hon answers its kanji","replace":"def kanji()\n  \"\""}
+]
