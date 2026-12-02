@@ -35,6 +35,7 @@ use(
     catalog_def_count
     catalog_of
     md_cell
+    pkg_dir
     pkg_entries
     pkg_gloss
     pkg_name
@@ -646,11 +647,45 @@ project_at: The project whose root is `root`: its pages under `docs/` and its Bl
 def project_at(root)
   lock = path_join(root, "Bluefile.lock")
   manifest = if path_exists(lock)
-    json_read(read_file(lock))["manifest"]
+    l = json_read(read_file(lock))
+    assoc(l["manifest"], "pins", l["sources"] or {})
   else
     {}
   end
   project_of(doc_pages(root), manifest)
+end
+
+@doc """
+repo_href: The web address of a pinned source's repository, from its flake url.
+
+    repo_href("github:pleme-io/bidama-kazu") #=> "https://github.com/pleme-io/bidama-kazu"
+    repo_href("https://example.org/x") #=> "https://example.org/x"
+"""
+def repo_href(url)
+  if starts_with?(url, "github:")
+    "https://github.com/#{drop_chars(url, 7)}"
+  else
+    url
+  end
+end
+
+@doc """
+pins_of: Each source the project's Bluefile.lock pins, as its packages root on this machine and its repository's web address.
+
+    pins_of({manifest: {"sources" => {"k" => {"dir" => "b"}}, "pins" => {"k" => {"storePath" => "/s", "url" => "github:o/k"}}}}) #=> [["/s/b", "https://github.com/o/k"]]
+    pins_of({manifest: {}}) #=> []
+"""
+def pins_of(project)
+  m = project[:manifest]
+  map(
+    fn(entry)
+      name = first(entry)
+      pin = last(entry)
+      dir = (get(m["sources"] or {}, name) or {})["dir"] or ""
+      [path_join(pin["storePath"], dir), repo_href(pin["url"])]
+    end,
+    map_entries(m["pins"] or {})
+  )
 end
 
 @doc """
@@ -1932,14 +1967,22 @@ def language_table(reference)
 end
 
 @doc """
-package_line: One package as a list item: its name linked to its section of the catalogue at `catalog`, then the purpose its `@moduledoc` states.
+package_line: One package as a list item: its name linked to its section of the catalogue at `catalog`, or to its repository when a pin's root holds it, then the purpose its `@moduledoc` states.
 
-    package_line(["kazu", "0.1.0", [], "kazu (数) — numbers.", [], 0, nil, "b/kazu"], "C.md") #=> "- [kazu](C.md#kazu) (数) — numbers."
+    package_line(["kazu", "0.1.0", [], "kazu (数) — numbers.", [], 0, nil, "b/kazu"], "C.md", []) #=> "- [kazu](C.md#kazu) (数) — numbers."
+    package_line(["kazu", "0.1.0", [], "", [], 0, nil, "/s/b/kazu"], "C.md", [["/s/b", "https://g/k"]]) #=> "- [kazu](https://g/k)"
 """
-def package_line(record, catalog)
+def package_line(record, catalog, pins)
   name = pkg_name(record)
   gloss = pkg_gloss(record)
-  link = "[#{name}](#{catalog}##{name})"
+  dir = pkg_dir(record) or ""
+  pin = find_first((p) -> starts_with?(dir, "#{first(p)}/"), pins)
+  href = if pin.nil?
+    "#{catalog}##{name}"
+  else
+    last(pin)
+  end
+  link = "[#{name}](#{href})"
   if gloss == ""
     "- #{link}"
   elsif starts_with?(gloss, name)
@@ -1952,9 +1995,9 @@ end
 @doc """
 package_list: The project's packages, counted, then one line each, linked into the catalogue at `catalog`.
 
-    package_list([], "C.md") #=> "0 packages, 0 definitions, 0 tests."
+    package_list([], "C.md", []) #=> "0 packages, 0 definitions, 0 tests."
 """
-def package_list(records, catalog)
+def package_list(records, catalog, pins)
   tests = reduce((acc, r) -> acc + pkg_tests(r), 0, records)
   join_lines(
     concat_lists(
@@ -1964,7 +2007,7 @@ def package_list(records, catalog)
       if records == []
         []
       else
-        concat_lists([""], map((r) -> package_line(r, catalog), records))
+        concat_lists([""], map((r) -> package_line(r, catalog, pins), records))
       end
     )
   )
@@ -1978,7 +2021,8 @@ fact_sources: What the facts of a project's pages read, gathered once: the refer
 """
 def fact_sources(blue, root, project)
   named = map(first, flat_map(project[:pages], (p) -> facts_in(p[:body])))
-  roots = map((d) -> path_join(root, d), project[:manifest]["packages"] or [])
+  own = map((d) -> path_join(root, d), project[:manifest]["packages"] or [])
+  roots = concat_lists(own, filter(is_dir?, map(first, pins_of(project))))
   {
     reference: if blue.nil? or
         not any?((n) -> member?(n, %w[commands language]), named)
@@ -1988,7 +2032,7 @@ def fact_sources(blue, root, project)
     end,
     packages: if not member?("packages", named)
       nil
-    elsif roots != [] and filter(is_dir?, roots) == []
+    elsif own != [] and filter(is_dir?, own) == []
       :unseen
     else
       catalog_of(filter(is_dir?, roots))
@@ -2023,7 +2067,8 @@ def fact_text(sources, project, page, fact)
   elsif name == "packages"
     package_list(
       sources[:packages] or [],
-      link_from(dir, project[:manifest]["catalog"] or "bidamas/CATALOG.md")
+      link_from(dir, project[:manifest]["catalog"] or "bidamas/CATALOG.md"),
+      pins_of(project)
     )
   elsif name == "include"
     with_facts(
