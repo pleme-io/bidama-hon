@@ -38,7 +38,6 @@ use(
     pkg_dir
     pkg_entries
     pkg_gloss
-    pkg_name
     pkg_tests
   ]
 )
@@ -1143,11 +1142,8 @@ def reference_text(title, records)
         fn(r)
           join_lines(
             concat_lists(
-              ["## #{pkg_name(r)}", "", pkg_gloss(r)],
-              flat_map(
-                pkg_entries(r),
-                (e) -> ["", entry_section(pkg_name(r), e)]
-              )
+              ["## #{first(r)}", "", pkg_gloss(r)],
+              flat_map(pkg_entries(r), (e) -> ["", entry_section(first(r), e)])
             )
           )
         end,
@@ -1206,9 +1202,9 @@ def reference_links(builtins, records, to, reference, catalog)
     records,
     fn(r)
       concat_lists(
-        [[pkg_name(r), "#{at_cat}##{pkg_name(r)}"]],
+        [[first(r), "#{at_cat}##{first(r)}"]],
         map(
-          (e) -> ["#{pkg_name(r)}::#{first(e)}", "#{at_cat}##{pkg_name(r)}"],
+          (e) -> ["#{first(r)}::#{first(e)}", "#{at_cat}##{first(r)}"],
           pkg_entries(r)
         )
       )
@@ -1973,7 +1969,7 @@ package_line: One package as a list item: its name linked to its section of the 
     package_line(["kazu", "0.1.0", [], "", [], 0, nil, "/s/b/kazu"], "C.md", [["/s/b", "https://g/k"]]) #=> "- [kazu](https://g/k)"
 """
 def package_line(record, catalog, pins)
-  name = pkg_name(record)
+  name = first(record)
   gloss = pkg_gloss(record)
   dir = pkg_dir(record) or ""
   pin = find_first((p) -> starts_with?(dir, "#{first(p)}/"), pins)
